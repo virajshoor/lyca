@@ -55,12 +55,12 @@ Fix: align with a previous indent (usually 4-space steps).
 
 The parser saw something that cannot start the current construct. Common cases:
 
-- Top-level code that is not `def` or `struct`
+- Top-level code that is not `def`, `struct`, or `extern python`
 - Empty struct body
 - Calling a non-name (`(f)()`)
 - Garbage in an expression
 
-Fix: look at `expected ...` in the message. Top-level items must be functions or structs.
+Fix: look at `expected ...` in the message. Top-level items must be functions, structs, or `extern python` declarations.
 
 ### LYC102 — expected token X, found Y
 
@@ -282,6 +282,12 @@ A loop tries to move a binding created outside that loop. Borrow it, or construc
 ### LYC231 — constant index out of bounds
 
 A literal index is negative or outside the array length. Dynamic indices are checked at runtime and raise an error before memory access.
+
+### LYC232 — unreachable code
+
+A statement follows a `return` (or an `if`/`else` whose branches all return) in the same block. It would never run and is not compiled, so Lyca rejects it instead of silently ignoring errors inside it.
+
+Fix: delete the dead statements or move them before the `return`.
 
 Codes not used in v0 (reserved): `LYC103`, `LYC204`.
 

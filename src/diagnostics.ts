@@ -36,8 +36,7 @@ export class CompileError extends Error {
       `${pad} |`,
       `${n} | ${line}`,
       `${pad} | ${caret}`,
-      hint,
-    ].join("\n");
+    ].join("\n") + hint;
   }
 }
 

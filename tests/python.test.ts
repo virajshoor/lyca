@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import { compileFile, compileSource } from "../src/compile";
 
 const python = process.env.LYCA_PYTHON ?? "python3";
-const available = spawnSync(python, ["-c", "import sys; assert sys.implementation.name == 'cpython'"]).status === 0;
-if (!available && process.env.LYCA_REQUIRE_PYTHON) throw new Error("Python integration tests require CPython");
+// Mirror pythonConfig's requirements so unsupported interpreters skip instead of failing.
+const available = spawnSync(python, ["-c", "import sys, sysconfig; assert sys.implementation.name == 'cpython' and sys.version_info >= (3, 10) and not sysconfig.get_config_var('Py_GIL_DISABLED')"]).status === 0;
+if (!available && process.env.LYCA_REQUIRE_PYTHON) throw new Error("Python integration tests require GIL-enabled CPython 3.10+");
 
 const source = `extern python "math" def sqrt(x: f64) -> f64
 extern python "builtins" def str(n: i32) -> string
@@ -152,6 +153,22 @@ suite("Python bridge", () => {
       const error = spawnSync(out, { encoding: "utf8" });
       expect(error.status).toBe(1);
       expect(error.stderr).toContain("ValueError");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("routes print through sys.stdout in extensions and embedded programs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lyca-print-"));
+    try {
+      writeFileSync(join(dir, "talk.py"), "def hello():\n    print('python')\n    return 0\n");
+      writeFileSync(join(dir, "ext.lyca"), 'def shout() -> i32:\n    print("lyca")\n    return 0\n');
+      compileFile(join(dir, "ext.lyca"), join(dir, "ext"), { target: "python", python });
+      const captured = spawnSync(python, ["-c", "import io, contextlib, ext\nb = io.StringIO()\nwith contextlib.redirect_stdout(b): ext.shout()\nassert b.getvalue() == 'lyca\\n', repr(b.getvalue())"], { cwd: dir, encoding: "utf8" });
+      expect(captured.stderr).toBe("");
+      expect(captured.stdout).toBe("");
+      writeFileSync(join(dir, "main.lyca"), 'extern python "talk" def hello() -> i32\ndef main() -> i32:\n    print("before")\n    let r: i32 = hello()\n    print("after")\n    return r\n');
+      compileFile(join(dir, "main.lyca"), join(dir, "main"), { python });
+      const run = spawnSync(join(dir, "main"), { cwd: dir, encoding: "utf8", env: { ...process.env, PYTHONPATH: dir } });
+      expect(run.stdout).toBe("before\npython\nafter\n");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

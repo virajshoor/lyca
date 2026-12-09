@@ -84,7 +84,7 @@ No parameters. Return type `i32`. That integer is the process exit code (Unix: `
 def print(s: &string) -> i32
 ```
 
-Declared by the compiler, not in user source. It writes the full UTF-8 byte sequence, including embedded NUL bytes, plus a newline via libc. It returns `0` on success and `-1` on an output error.
+Declared by the compiler, not in user source. It writes the full UTF-8 byte sequence, including embedded NUL bytes, plus a newline via libc (in Python extensions and embedded-Python programs it writes through `sys.stdout`, so output stays ordered with Python's and follows redirection). It returns `0` on success and `-1` on an output error.
 
 If you pass a `string` where `&string` is expected, Lyca inserts a borrow. These are equivalent:
 

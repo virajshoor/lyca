@@ -59,7 +59,7 @@ let s: string = "hi"
 let t: string = s # s is moved; using s is LYC218
 ```
 
-Reading a **Copy field** of a struct (`p.x` where `x: i32`) does not move `p`. Reading a **move field** marks the whole struct as moved. Indexing an array of Copy elements does not move the array; indexing an array of move elements does.
+Reading a **Copy field** of a struct (`p.x` where `x: i32`) does not move `p`. Reading a **move field** marks the whole struct as moved. Indexing an array of Copy elements does not move the array; indexing an array of move elements does. Passing a field or element directly to a `&T` parameter (for example `print(p.name)`) borrows it for that call and moves nothing.
 
 ## Borrowing
 

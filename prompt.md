@@ -31,7 +31,7 @@ def main() -> i32:
     return 0
 ```
 
-`main` must have exactly this signature: no parameters, return type `i32` (`LYC214`/`LYC215`). Top-level items are only `struct` and `def`. Define every function in the same file; definition order does not matter, and recursion is allowed.
+`main` must have exactly this signature: no parameters, return type `i32` (`LYC214`/`LYC215`). Top-level items are only `struct`, `def`, and `extern python` declarations. Define every function in the same file; definition order does not matter, and recursion is allowed.
 
 ## Layout
 
@@ -57,7 +57,7 @@ def main() -> i32:
 
 There is no `None`, no optionals, no `Any`, no `null`.
 
-Literals: `123` is `i32` unless the context expects `i64` (a literal that does not fit `i32` is `LYC201`; annotate `i64`). `1.5` is `f64` unless the context expects `f32`. `"..."` is `string`; single-line only (`LYC002`), escapes are `\n`, `\t`, `\\`, `\"` only. `[1, 2, 3]` takes its element type from context, defaulting to `i32`; an empty array literal needs an explicit `[T; N]` annotation.
+Literals: `123` is `i32` unless the context expects `i64` (a literal that does not fit `i32` is `LYC201`; annotate `i64`). `1.5` is `f64` unless the context expects `f32`. The other operand of a binary operator counts as context, so `0 < n` works when `n: i64`. `"..."` is `string`; single-line only (`LYC002`), escapes are `\n`, `\t`, `\\`, `\"` only. `[1, 2, 3]` takes its element type from context, defaulting to `i32`; an empty array literal needs an explicit `[T; N]` annotation.
 
 ```lyca
 def main() -> i32:
@@ -195,7 +195,7 @@ def main() -> i32:
     return 0
 ```
 
-There is no `&mut`. Returning `&T`, nested references, reference fields, and reference arrays is rejected (`LYC224`). Do not return borrows; return owned values. Reading a Copy field out of a struct does not move it; reading a move-typed field moves the whole struct. Moves from outer bindings inside loops are rejected (`LYC230`).
+There is no `&mut`. Returning `&T`, nested references, reference fields, and reference arrays is rejected (`LYC224`). Do not return borrows; return owned values. Reading a Copy field out of a struct does not move it; reading a move-typed field moves the whole struct, but passing `p.name` or `a[i]` straight to a `&T` parameter (such as `print`) only borrows it. Moves from outer bindings inside loops are rejected (`LYC230`).
 
 ## Python integration
 
@@ -237,7 +237,7 @@ Use `--target python` to export public local functions as a CPython extension. S
 | `LYC002` | unterminated string | close the string on the same line |
 | `LYC003` | tab character | convert indentation to spaces |
 | `LYC004` | dedent to an unknown column | align with a previous indent level |
-| `LYC101` | unexpected token | only `struct`/`def` at top level; calls are `name(args)` |
+| `LYC101` | unexpected token | only `struct`/`def`/`extern python` at top level; calls are `name(args)` |
 | `LYC102` | missing token | add the token named in the message (often `:` or a type) |
 | `LYC104` | empty block | add at least one statement |
 | `LYC105` | bad assignment target | assign to a name, `p.field`, or `a[i]` |
@@ -263,9 +263,15 @@ Use `--target python` to export public local functions as a CPython extension. S
 | `LYC221` | mixed types in binary operator | same type on both sides; no casts |
 | `LYC222` | bad borrow target | `&` only on a variable name |
 | `LYC223` | borrow after move | borrow before moving, or do not move |
+| `LYC224` | unsupported reference use | no returned, nested, `mut`, or stored references |
 | `LYC225` | illegal comparison | ordering on numbers only; `==`/`!=` on numbers and `bool` |
 | `LYC226` | `if` condition not `bool` | write a comparison, e.g. `if x != 0:` |
 | `LYC227` | `while` condition not `bool` | write a comparison |
+| `LYC228` | recursive struct layout | a struct cannot contain itself |
+| `LYC229` | unsupported Python boundary type | scalars, strings, numeric/bool arrays only; prefix helpers with `_` |
+| `LYC230` | move of an outer value inside a loop | borrow it, or build the value inside the loop |
+| `LYC231` | constant index out of bounds | use an index in `0..N` |
+| `LYC232` | unreachable code after `return` | delete the dead statements |
 | `LYC301` | clang failed / internal error | install `clang`; otherwise it is a compiler bug |
 
 ## Canonical programs
