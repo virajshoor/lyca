@@ -26,6 +26,8 @@ export type CheckedProgram = {
 };
 
 const PRIMS = new Set(["i32", "i64", "f32", "f64", "bool", "string"]);
+const CMP_OPS = new Set(["==", "!=", "<", ">", "<=", ">="]);
+const PYTHON_ARRAY_ELEMS = new Set(["i32", "i64", "f32", "f64", "bool"]);
 
 export function typeName(t: LycaType): string {
   switch (t.kind) {
@@ -284,14 +286,9 @@ class Typechecker {
     this.requireMutPlace(target);
     if (target.kind === "name") {
       const v = this.requireVar(target.name, target.span);
-      if (!v.mut) this.err("LYC217", `cannot assign to immutable '${target.name}'`, target.span, "declare with 'let mut'");
-      if (v.borrowCount > 0) this.err("LYC220", `cannot mutate '${target.name}' while it is borrowed`, target.span);
       const ty = this.checkExpr(value, v.type);
       this.expectType(ty, v.type, value.span);
-      this.dropRef(v);
       v.state = "owned";
-      v.borrowCount = 0;
-
       return;
     }
     if (target.kind === "index") {
@@ -330,7 +327,7 @@ class Typechecker {
       case "int": {
         const ty =
           expected?.kind === "i32" || expected?.kind === "i64" ? expected : { kind: "i32" as const };
-        const overflow = ty.kind === "i64" ? BigInt(expr.raw) > 9223372036854775807n : Number(expr.raw) > 2147483647;
+        const overflow = ty.kind === "i64" ? BigInt(expr.raw) > 9223372036854775807n : BigInt(expr.raw) > 2147483647n;
         if (overflow) this.err("LYC201", `integer literal does not fit in ${ty.kind}`, expr.span);
         return ty;
       }
@@ -417,19 +414,24 @@ class Typechecker {
         return { kind: "struct", name: expr.name };
       }
       case "array": {
-        let elem: LycaType | null =
-          expected?.kind === "array" ? expected.element : expected?.kind === "ref" && expected.inner.kind === "array" ? expected.inner.element : null;
+        const expectedArray =
+          expected?.kind === "array" ? expected : expected?.kind === "ref" && expected.inner.kind === "array" ? expected.inner : null;
+        let elem: LycaType | null = expectedArray?.element ?? null;
         if (expr.elements.length === 0 && !elem) {
           this.err("LYC201", "cannot infer type of empty array", expr.span, "annotate the let binding");
         }
-        const types = expr.elements.map((el) => this.checkExpr(el, elem));
-        elem = elem ?? types[0]!;
-        for (let i = 0; i < types.length; i++) this.expectType(types[i]!, elem, expr.elements[i]!.span);
-        const size = expected?.kind === "array" ? expected.size : expr.elements.length;
+        const types: LycaType[] = [];
+        for (const el of expr.elements) {
+          const t = this.checkExpr(el, elem);
+          if (!elem) elem = t;
+          types.push(t);
+        }
+        for (let i = 0; i < types.length; i++) this.expectType(types[i]!, elem!, expr.elements[i]!.span);
+        const size = expectedArray ? expectedArray.size : expr.elements.length;
         if (expr.elements.length !== size) {
           this.err("LYC213", `array literal has ${expr.elements.length} elements, expected ${size}`, expr.span);
         }
-        return { kind: "array", element: elem, size };
+        return { kind: "array", element: elem!, size };
       }
     }
   }
@@ -443,8 +445,8 @@ class Typechecker {
       this.expectType(r, { kind: "bool" }, expr.right.span);
       return { kind: "bool" };
     }
-    const cmp = ["==", "!=", "<", ">", "<=", ">="];
-    const innerExpect = expected && !cmp.includes(op) ? expected : null;
+    const isCmp = CMP_OPS.has(op);
+    const innerExpect = expected && !isCmp ? expected : null;
     let l: LycaType, r: LycaType;
     if (!innerExpect && isLiteral(expr.left) && !isLiteral(expr.right)) {
       // `0 < n` with `n: i64`: let the literal take its type from the other operand.
@@ -462,7 +464,7 @@ class Typechecker {
         "Lyca has no implicit numeric conversion",
       );
     }
-    if (cmp.includes(op)) {
+    if (isCmp) {
       if (l.kind === "bool" && op !== "==" && op !== "!=") {
         this.err("LYC225", `cannot order bool values with '${op}'`, expr.span);
       }
@@ -497,6 +499,7 @@ class Typechecker {
           v.borrowCount++;
           this.stmtBorrows.push(v);
           actual = param;
+          this.exprTypes.set(arg, actual);
         } else {
           actual = this.checkExpr(arg, param);
         }
@@ -509,6 +512,7 @@ class Typechecker {
           this.stmtBorrows.push(root);
         }
         actual = param;
+        this.exprTypes.set(arg, actual);
       } else if (param.kind === "ref" && arg.kind !== "borrow") {
         actual = this.checkExpr(arg, param.inner);
         if (sameType(actual, param.inner)) actual = param;
@@ -756,6 +760,6 @@ function alwaysReturns(stmts: Stmt[]): boolean {
 
 export function pythonType(t: LycaType): boolean {
   if (t.kind === "ref") return t.inner.kind !== "ref" && pythonType(t.inner);
-  if (t.kind === "array") return ["i32", "i64", "f32", "f64", "bool"].includes(t.element.kind);
+  if (t.kind === "array") return PYTHON_ARRAY_ELEMS.has(t.element.kind);
   return t.kind !== "struct";
 }

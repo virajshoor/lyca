@@ -57,7 +57,10 @@ export function compileFile(path: string, output: string, options: CompileOption
       args.push("-fPIC", ...(process.platform === "darwin" ? ["-bundle", "-undefined", "dynamic_lookup"] : ["-shared"]));
     } else if (python) args.push(...python.link);
     const r = spawnSync("clang", args, { encoding: "utf8" });
-    if (r.error || r.status !== 0) fail(`clang failed to compile LLVM IR: ${r.error?.message ?? r.stderr}`, "check clang and Python development headers; existing output was preserved");
+    if (r.error || r.status !== 0) {
+      const detail = r.error?.message ?? (r.stderr.trim() || `exit code ${r.status ?? r.signal}`);
+      fail(`clang failed to compile LLVM IR: ${detail}`, "check clang and Python development headers; existing output was preserved");
+    }
     renameSync(ll, absOut + ".ll");
     if (python) renameSync(runtime, absOut + ".c");
     renameSync(binary, absOut);

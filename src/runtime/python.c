@@ -10,15 +10,16 @@
 
 typedef struct { const char *data; int64_t length; } LycaString;
 typedef struct LycaAllocation { struct LycaAllocation *next; char data[]; } LycaAllocation;
-typedef struct { jmp_buf jump; LycaAllocation *allocations; } LycaContext;
+typedef struct { jmp_buf jump; LycaAllocation *volatile allocations; } LycaContext;
 
-static void lyca_destroy(LycaContext *ctx) {
-    while (ctx->allocations) {
-        LycaAllocation *next = ctx->allocations->next;
-        free(ctx->allocations);
-        ctx->allocations = next;
+static void lyca_cleanup(LycaContext *ctx) {
+    LycaAllocation *a = ctx->allocations;
+    while (a) {
+        LycaAllocation *next = a->next;
+        free(a);
+        a = next;
     }
-    free(ctx);
+    ctx->allocations = NULL;
 }
 
 static void *lyca_allocate(LycaContext *ctx, size_t size) {

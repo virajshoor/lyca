@@ -53,47 +53,43 @@ function declaration(fn: FnInfo): string {
 
 function wrapper(fn: FnInfo): string {
   return `${declaration(fn)}
-static PyObject *wrap_${fn.name}(PyObject *self, PyObject *args) {
-    (void)self;
-    if (PyTuple_GET_SIZE(args) != ${fn.params.length}) {
+static PyObject *wrap_${fn.name}(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
+    (void)self;${fn.params.length === 0 ? "\n    (void)args;" : ""}
+    if (nargs != ${fn.params.length}) {
         PyErr_SetString(PyExc_TypeError, "${fn.name} expects ${fn.params.length} positional arguments");
         return NULL;
     }
-    LycaContext *ctx = calloc(1, sizeof(*ctx));
-    if (!ctx) return PyErr_NoMemory();
-    if (setjmp(ctx->jump)) { lyca_destroy(ctx); return NULL; }
+    LycaContext context_storage = {0};
+    LycaContext *ctx = &context_storage;
+    if (setjmp(ctx->jump)) { lyca_cleanup(ctx); return NULL; }
     ${fn.params.map((p, i) => variable(p.type, `a${i}`)).join("\n    ")}
     ${variable(fn.ret, "out")}
-    ${fn.params.map((p, i) => `if (${from(p.type, `PyTuple_GET_ITEM(args, ${i})`, `a${i}`)} < 0) { lyca_destroy(ctx); return NULL; }`).join("\n    ")}
+    ${fn.params.map((p, i) => `if (${from(p.type, `args[${i}]`, `a${i}`)} < 0) { lyca_cleanup(ctx); return NULL; }`).join("\n    ")}
     lyca_export_${fn.name}(ctx, &out${fn.params.map((_, i) => `, &a${i}`).join("")});
     PyObject *result = ${to(fn.ret, "&out")};
-    lyca_destroy(ctx);
+    lyca_cleanup(ctx);
     return result;
 }`;
 }
 
 function foreign(fn: FnInfo): string {
+  const n = fn.params.length;
   return `void lyca_py_${fn.name}(void *context, void *out${fn.params.map((_, i) => `, const void *a${i}`).join("")}) {
     LycaContext *ctx = context;
-    PyObject *module = NULL, *callable = NULL, *args = NULL, *result = NULL;
+    PyObject *module = NULL, *callable = NULL, *result = NULL;${n > 0 ? `\n    PyObject *args[${n}] = {0};` : ""}
     module = PyImport_ImportModule(${JSON.stringify(fn.pythonModule)});
     if (!module) goto fail;
     callable = PyObject_GetAttrString(module, "${fn.name}");
     if (!callable) goto fail;
-    args = PyTuple_New(${fn.params.length});
-    if (!args) goto fail;
-    ${fn.params.map((p, i) => `{
-        PyObject *item = ${to(p.type, `a${i}`)};
-        if (!item) goto fail;
-        PyTuple_SET_ITEM(args, ${i}, item);
-    }`).join("\n    ")}
-    result = PyObject_CallObject(callable, args);
+    ${fn.params.map((p, i) => `args[${i}] = ${to(p.type, `a${i}`)};
+    if (!args[${i}]) goto fail;`).join("\n    ")}
+    result = PyObject_Vectorcall(callable, ${n > 0 ? "args" : "NULL"}, ${n}, NULL);
     if (!result) goto fail;
     if (lyca_from_python(ctx, result, out, ${shape(fn.ret).kind}, ${shape(fn.ret).count}) < 0) goto fail;
-    Py_DECREF(result); Py_DECREF(args); Py_DECREF(callable); Py_DECREF(module);
+    Py_DECREF(result);${n > 0 ? ` for (size_t i = 0; i < ${n}; i++) Py_DECREF(args[i]);` : ""} Py_DECREF(callable); Py_DECREF(module);
     return;
 fail:
-    Py_XDECREF(result); Py_XDECREF(args); Py_XDECREF(callable); Py_XDECREF(module);
+    Py_XDECREF(result);${n > 0 ? ` for (size_t i = 0; i < ${n}; i++) Py_XDECREF(args[i]);` : ""} Py_XDECREF(callable); Py_XDECREF(module);
     longjmp(ctx->jump, 1);
 }`;
 }
@@ -105,7 +101,7 @@ export function pythonBridge(checked: CheckedProgram, moduleName: string, config
     const exports = [...checked.fns.values()].filter(f => f.name !== "print" && !f.pythonModule && !f.name.startsWith("_"));
     out.push(...exports.map(wrapper));
     out.push(`static PyMethodDef methods[] = {
-${exports.map(f => `    {"${f.name}", wrap_${f.name}, METH_VARARGS, NULL},`).join("\n")}
+${exports.map(f => `    {"${f.name}", (PyCFunction)(void (*)(void))wrap_${f.name}, METH_FASTCALL, NULL},`).join("\n")}
     {NULL, NULL, 0, NULL}
 };
 static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "${moduleName}", NULL, 0, methods, NULL, NULL, NULL, NULL};
@@ -122,17 +118,19 @@ int main(void) {
     PyConfig_Clear(&config);
     if (PyStatus_Exception(status)) Py_ExitStatusException(status);
     PyObject *path = PySys_GetObject("path");
+    if (!path) { PyErr_Print(); Py_FinalizeEx(); return 1; }
     ${config.paths.map(p => `{
         PyObject *entry = PyUnicode_DecodeFSDefault(${JSON.stringify(p)});
-        if (!entry || PyList_Append(path, entry) < 0) { Py_XDECREF(entry); PyErr_Print(); Py_FinalizeEx(); return 1; }
+        int has = entry ? PySequence_Contains(path, entry) : -1;
+        if (has < 0 || (has == 0 && PyList_Append(path, entry) < 0)) { Py_XDECREF(entry); PyErr_Print(); Py_FinalizeEx(); return 1; }
         Py_DECREF(entry);
     }`).join("\n    ")}
-    LycaContext *ctx = calloc(1, sizeof(*ctx));
-    if (!ctx) { PyErr_NoMemory(); PyErr_Print(); Py_FinalizeEx(); return 1; }
-    if (setjmp(ctx->jump)) { PyErr_Print(); lyca_destroy(ctx); Py_FinalizeEx(); return 1; }
+    LycaContext context_storage = {0};
+    LycaContext *ctx = &context_storage;
+    if (setjmp(ctx->jump)) { PyErr_Print(); lyca_cleanup(ctx); Py_FinalizeEx(); return 1; }
     int32_t result = 0;
     lyca_export_main(ctx, &result);
-    lyca_destroy(ctx);
+    lyca_cleanup(ctx);
     if (Py_FinalizeEx() < 0) return 1;
     return result;
 }`);

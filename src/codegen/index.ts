@@ -209,7 +209,11 @@ class Emitter {
         const bytes = Buffer.from(expr.value, "utf8");
         if (!global) {
           global = `@lyca.str.${this.strings.length}`;
-          const hex = [...bytes, 0].map(b => "\\" + b.toString(16).padStart(2, "0")).join("");
+          let hex = "";
+          for (let i = 0; i < bytes.length; i++) {
+            hex += "\\" + bytes[i]!.toString(16).padStart(2, "0");
+          }
+          hex += "\\00";
           this.strings.push(`${global} = private unnamed_addr constant [${bytes.length + 1} x i8] c"${hex}"`);
           this.stringPool.set(expr.value, global);
         }
@@ -222,6 +226,15 @@ class Emitter {
       }
       case "borrow": return { ref: this.placeExpr(expr.expr).ptr, ty };
       case "unary": {
+        if (expr.op === "-" && expr.expr.kind === "int") {
+          const n = BigInt(expr.expr.raw);
+          return { ref: n === 0n ? "0" : `-${n}`, ty };
+        }
+        if (expr.op === "-" && expr.expr.kind === "float") {
+          const b = Buffer.alloc(8);
+          b.writeDoubleBE(ty.kind === "f32" ? Math.fround(-Number(expr.expr.raw)) : -Number(expr.expr.raw));
+          return { ref: `0x${b.toString("hex")}`, ty };
+        }
         const v = this.emitExpr(expr.expr);
         const op = expr.op === "not" ? `xor i1 ${v.ref}, true` : ty.kind === "f32" || ty.kind === "f64" ? `fneg ${irType(ty)} ${v.ref}` : `sub ${irType(ty)} 0, ${v.ref}`;
         return { ref: this.instruction(op), ty };
@@ -285,7 +298,10 @@ class Emitter {
     const ir = irType(l.ty);
 
     if (cmp[op]) return { ref: this.instruction(`${fp ? "fcmp" : "icmp"} ${cmp[op]![fp ? 1 : 0]} ${ir} ${l.ref}, ${r.ref}`), ty };
-    if (!fp && (op === "/" || op === "%") && !(expr.right.kind === "int" && Number(expr.right.raw) > 0)) {
+    const safeConstDivisor =
+      (expr.right.kind === "int" && BigInt(expr.right.raw) > 0n) ||
+      (expr.right.kind === "unary" && expr.right.op === "-" && expr.right.expr.kind === "int" && BigInt(expr.right.expr.raw) > 1n);
+    if (!fp && (op === "/" || op === "%") && !safeConstDivisor) {
       const zero = this.instruction(`icmp eq ${ir} ${r.ref}, 0`);
       const min = l.ty.kind === "i64" ? "-9223372036854775808" : "-2147483648";
       const a = this.instruction(`icmp eq ${ir} ${l.ref}, ${min}`);
@@ -316,10 +332,11 @@ class Emitter {
       const base = this.placeExpr(expr.target);
       if (base.ty.kind !== "array") this.ice("index base is not an array");
       const index = this.emitExpr(expr.index);
-      if (expr.index.kind !== "int") {
-        const bad = this.instruction(`icmp uge i32 ${index.ref}, ${base.ty.size}`);
-        this.guard(bad, 1, expr.span.line);
+      if (expr.index.kind === "int") {
+        return { ptr: this.instruction(`getelementptr ${irType(base.ty)}, ptr ${base.ptr}, i32 0, i64 ${index.ref}`), ty: base.ty.element };
       }
+      const bad = this.instruction(`icmp uge i32 ${index.ref}, ${base.ty.size}`);
+      this.guard(bad, 1, expr.span.line);
       // Signed extension is explicit; the guard already excludes negative indices.
       const wide = this.instruction(`sext i32 ${index.ref} to i64`);
       return { ptr: this.instruction(`getelementptr ${irType(base.ty)}, ptr ${base.ptr}, i32 0, i64 ${wide}`), ty: base.ty.element };

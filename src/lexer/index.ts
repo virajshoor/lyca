@@ -111,6 +111,9 @@ const one: Record<string, TokenKind> = {
   "&": "&",
 };
 
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"' };
+const CLOSING_BRACKETS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
 function isIdentStart(c: string): boolean {
   return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c === "_";
 }
@@ -232,21 +235,25 @@ export function lex(source: string, filename: string): Token[] {
       i++;
       col++;
       let value = "";
+      let chunkStart = i;
       while (i < source.length && peek() !== '"' && peek() !== "\n") {
         if (peek() === "\\") {
+          if (i > chunkStart) value += source.slice(chunkStart, i);
           i++;
           col++;
           const e = peek();
-          if (e === "" || e === "\n" || e === "\r") break;
-          const map: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"' };
-          if (!(e in map)) {
+          if (e === "" || e === "\n" || e === "\r") {
+            chunkStart = i;
+            break;
+          }
+          if (!Object.hasOwn(ESCAPES, e)) {
             fail("LYC001", `unknown string escape '\\${e}'`, line, col - 1);
           }
-          value += map[e];
+          value += ESCAPES[e]!;
           i++;
           col++;
+          chunkStart = i;
         } else {
-          value += peek();
           i++;
           col++;
         }
@@ -254,6 +261,7 @@ export function lex(source: string, filename: string): Token[] {
       if (peek() !== '"') {
         fail("LYC002", "unterminated string literal", sl, sc, "close the string with '\"'");
       }
+      if (i > chunkStart) value += source.slice(chunkStart, i);
       i++;
       col++;
       push("string", value, sl, sc, line, col);
@@ -261,24 +269,21 @@ export function lex(source: string, filename: string): Token[] {
     }
 
     if (isDigit(c)) {
-      let raw = "";
+      const start = i;
       while (isDigit(peek())) {
-        raw += peek();
         i++;
         col++;
       }
       if (peek() === "." && peek(1) !== "." && isDigit(peek(1))) {
-        raw += ".";
         i++;
         col++;
         while (isDigit(peek())) {
-          raw += peek();
           i++;
           col++;
         }
-        push("float", raw, sl, sc, line, col);
+        push("float", source.slice(start, i), sl, sc, line, col);
       } else {
-        push("int", raw, sl, sc, line, col);
+        push("int", source.slice(start, i), sl, sc, line, col);
       }
       continue;
     }
@@ -306,10 +311,9 @@ export function lex(source: string, filename: string): Token[] {
 
 
     if (one[c]) {
-      if ("([{".includes(c)) brackets.push(c);
-      if (")]}".includes(c)) {
-        const want = { ")": "(", "]": "[", "}": "{" }[c];
-        if (brackets.pop() !== want) fail("LYC001", "mismatched closing bracket", sl, sc);
+      if (c === "(" || c === "[" || c === "{") brackets.push(c);
+      else if (c === ")" || c === "]" || c === "}") {
+        if (brackets.pop() !== CLOSING_BRACKETS[c]) fail("LYC001", "mismatched closing bracket", sl, sc);
       }
       i++;
       col++;

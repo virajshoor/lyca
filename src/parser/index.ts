@@ -121,7 +121,10 @@ class Parser {
       this.expect(":");
       const type = this.parseType();
       fields.push({ name: fname.value, type, span: join(fname.span, type.span) });
-      if (this.at("newline")) this.bump();
+      if (!this.at("newline", "dedent", "eof")) {
+        this.err("LYC102", "expected newline after struct field", this.peek().span);
+      }
+      this.skipNL();
     }
     const end = this.expect("dedent").span;
     if (fields.length === 0) {
@@ -141,7 +144,7 @@ class Parser {
       if (this.at("dedent") || this.at("eof")) break;
       const stmt = this.parseStmt();
       stmts.push(stmt);
-      if (!["if", "while", "for"].includes(stmt.kind) && !this.at("newline", "dedent", "eof")) {
+      if (stmt.kind !== "if" && stmt.kind !== "while" && stmt.kind !== "for" && !this.at("newline", "dedent", "eof")) {
         this.err("LYC102", "expected newline after statement", this.peek().span);
       }
       this.skipNL();
@@ -206,7 +209,7 @@ class Parser {
     let else_: Stmt[] | null = null;
     this.skipNL();
     if (this.eat("elif")) {
-      const inner = this.parseElifRest(this.peek().span);
+      const inner = this.parseElifRest(this.prev().span);
       else_ = [inner];
     } else if (this.eat("else")) {
       else_ = this.parseBlock();
@@ -214,14 +217,14 @@ class Parser {
     return { kind: "if", cond, then, else_, span: join(start, (else_ ?? then).at(-1)?.span ?? cond.span) };
   }
 
-  private parseElifRest(span: Span): Stmt {
+  private parseElifRest(start: Span): Stmt {
     const cond = this.parseExpr();
     const then = this.parseBlock();
     let else_: Stmt[] | null = null;
     this.skipNL();
-    if (this.eat("elif")) else_ = [this.parseElifRest(this.peek().span)];
+    if (this.eat("elif")) else_ = [this.parseElifRest(this.prev().span)];
     else if (this.eat("else")) else_ = this.parseBlock();
-    return { kind: "if", cond, then, else_, span };
+    return { kind: "if", cond, then, else_, span: join(start, (else_ ?? then).at(-1)?.span ?? cond.span) };
   }
 
   private parseWhile(): Stmt {
@@ -251,8 +254,9 @@ class Parser {
 
   private parseType(): TypeAst {
     if (this.eat("&")) {
+      const amp = this.prev().span;
       const inner = this.parseType();
-      return { kind: "ref", inner, span: join(this.prev().span, inner.span) };
+      return { kind: "ref", inner, span: join(amp, inner.span) };
     }
     if (this.eat("[")) {
       const lbr = this.prev().span;
@@ -451,9 +455,16 @@ class Parser {
     while (this.at("newline")) this.bump();
   }
 
-  private at(...kinds: TokenKind[]): boolean {
+  private at(
+    k1: TokenKind,
+    k2?: TokenKind,
+    k3?: TokenKind,
+    k4?: TokenKind,
+    k5?: TokenKind,
+    k6?: TokenKind,
+  ): boolean {
     const k = this.peek().kind;
-    return kinds.includes(k);
+    return k === k1 || (k2 !== undefined && (k === k2 || k === k3 || k === k4 || k === k5 || k === k6));
   }
 
   private eat(kind: TokenKind): boolean {

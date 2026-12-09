@@ -244,4 +244,24 @@ def main() -> i32:
     return 0
 `).span.line).toBe(2);
   });
+
+  it("propagates element type across array literals and checks length against borrowed array params", () => {
+    expect(() => check(`def take(a: &[i64; 2]) -> i64:
+    return a[0] + a[1]
+
+def main() -> i32:
+    let x: i64 = 10
+    let y: i64 = [x, 1][1]
+    if take([x, 2]) == 12 and y == 1:
+        return 0
+    return 1
+`)).not.toThrow();
+
+    expect(err(`def sum(a: &[i32; 3]) -> i32:
+    return a[0]
+
+def main() -> i32:
+    return sum([1, 2])
+`).code).toBe("LYC213");
+  });
 });

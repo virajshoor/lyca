@@ -100,4 +100,30 @@ def main() -> i32:
     expect(e.code).toBe("LYC102");
     expect(e.format()).toContain("expected indent");
   });
+
+  it("rejects multiple struct fields on the same line", () => {
+    const e = err("struct Point:\n    x: i32 y: i32\n");
+    expect(e.code).toBe("LYC102");
+    expect(e.span.line).toBe(2);
+  });
+
+  it("records accurate spans for reference types and elif branches", () => {
+    const src = `def f(a: &[i32; 2]) -> i32:
+    if false:
+        return 1
+    elif true:
+        return 2
+    else:
+        return 3
+`;
+    const fn = ast(src).decls[0];
+    if (fn.kind !== "fn") throw new Error("expected fn");
+    const refSpan = fn.params[0]!.type.span;
+    expect(refSpan.col).toBe(10);
+    expect(refSpan.endCol).toBe(19);
+    const iff = fn.body[0];
+    if (iff.kind !== "if" || !iff.else_) throw new Error("expected if");
+    expect(iff.else_[0]!.span.line).toBe(4);
+    expect(iff.else_[0]!.span.endLine).toBe(7);
+  });
 });
