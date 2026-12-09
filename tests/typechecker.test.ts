@@ -172,4 +172,76 @@ def main() -> i32:
 `;
     expect(err(src).code).toBe("LYC209");
   });
+  it("lets a literal on the left of an operator take the other operand's type", () => {
+    expect(() => check(`def main() -> i32:
+    let n: i64 = 5
+    let f: f32 = 2.0
+    if 0 < n and 1.5 < f and -1 < n:
+        return 1
+    return 0
+`)).not.toThrow();
+  });
+
+  it("borrows fields and elements passed to & parameters without moving the owner", () => {
+    expect(() => check(`struct P:
+    name: string
+    a: [i32; 3]
+
+def sum(a: &[i32; 3]) -> i32:
+    return a[0] + a[1] + a[2]
+
+def main() -> i32:
+    let p: P = P { name: "hi", a: [1, 2, 3] }
+    let names: [string; 2] = ["a", "b"]
+    print(p.name)
+    print(p.name)
+    print(names[0])
+    print(names[1])
+    return sum(p.a) + sum(p.a)
+`)).not.toThrow();
+  });
+
+  it("still rejects mutation while a field is implicitly borrowed for the call", () => {
+    const e = err(`struct P:
+    name: string
+
+def keep(s: &string, p: P) -> i32:
+    return 0
+
+def main() -> i32:
+    let p: P = P { name: "hi" }
+    return keep(p.name, p)
+`);
+    expect(e.code).toBe("LYC219");
+  });
+
+  it("rejects unreachable statements instead of skipping their checks", () => {
+    const e = err(`def main() -> i32:
+    return 0
+    let x: i32 = missing(true)
+`);
+    expect(e.code).toBe("LYC232");
+    expect(e.span.line).toBe(3);
+  });
+
+  it("points layout errors at the offending field", () => {
+    const e = err(`struct A:
+    x: i32
+    b: B
+
+struct B:
+    a: A
+
+def main() -> i32:
+    return 0
+`);
+    expect(e.code).toBe("LYC228");
+    expect(e.span.line).toBe(6);
+    expect(err(`struct P:
+    r: &i32
+
+def main() -> i32:
+    return 0
+`).span.line).toBe(2);
+  });
 });

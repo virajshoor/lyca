@@ -38,9 +38,19 @@ _Noreturn void lyca_fail(void *context, int32_t code, int32_t line) {
     longjmp(((LycaContext *)context)->jump, 1);
 }
 
+// Route print through sys.stdout so output stays ordered with Python's own prints
+// and honours redirection (contextlib.redirect_stdout, pytest capture, ...).
 int32_t lyca_print(const LycaString *s) {
-    if (fwrite(s->data, 1, (size_t)s->length, stdout) != (size_t)s->length) return -1;
-    return fputc('\n', stdout) == EOF ? -1 : 0;
+    PyObject *out = PySys_GetObject("stdout");  // borrowed
+    if (!out || out == Py_None) {
+        if (fwrite(s->data, 1, (size_t)s->length, stdout) != (size_t)s->length) return -1;
+        return fputc('\n', stdout) == EOF ? -1 : 0;
+    }
+    PyObject *text = PyUnicode_DecodeUTF8(s->data, (Py_ssize_t)s->length, "surrogateescape");
+    int failed = !text || PyFile_WriteObject(text, out, Py_PRINT_RAW) < 0 || PyFile_WriteString("\n", out) < 0;
+    Py_XDECREF(text);
+    if (failed) { PyErr_Clear(); return -1; }
+    return 0;
 }
 
 static size_t lyca_size(int kind) {

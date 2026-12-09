@@ -79,7 +79,7 @@ def main() -> i32:
     const e = err("let x: i32 = 1\n");
     expect(e.code).toBe("LYC101");
     expect(e.span.line).toBe(1);
-    expect(e.format()).toContain("expected 'def' or 'struct'");
+    expect(e.format()).toContain("expected 'def', 'struct', or 'extern python'");
   });
 
   it("reports missing token with location", () => {

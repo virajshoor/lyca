@@ -103,4 +103,8 @@ describe("lexer", () => {
     expect(e.code).toBe("LYC004");
     expect(e.format()).toContain("inconsistent indentation");
   });
+  it("reports a backslash at the end of a line as an unterminated string", () => {
+    expect(err('print("abc\\').code).toBe("LYC002");
+    expect(err('print("abc\\\nx').code).toBe("LYC002");
+  });
 });

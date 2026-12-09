@@ -237,6 +237,7 @@ export function lex(source: string, filename: string): Token[] {
           i++;
           col++;
           const e = peek();
+          if (e === "" || e === "\n" || e === "\r") break;
           const map: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"' };
           if (!(e in map)) {
             fail("LYC001", `unknown string escape '\\${e}'`, line, col - 1);

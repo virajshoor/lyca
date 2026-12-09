@@ -3,7 +3,7 @@ import { CompileError } from "../diagnostics";
 import { CheckedProgram, LycaType, FnInfo, pythonType } from "../typechecker";
 
 const cmp: Record<string, [string, string]> = { "==": ["eq", "oeq"], "!=": ["ne", "une"], "<": ["slt", "olt"], ">": ["sgt", "ogt"], "<=": ["sle", "ole"], ">=": ["sge", "oge"] };
-const ops: Record<string, [string, string]> = { "+": ["add", "fadd"], "-": ["sub", "fsub"], "*": ["mul", "fmul"], "/": ["sdiv", "fdiv"], "%": ["srem", "srem"] };
+const ops: Record<string, [string, string]> = { "+": ["add", "fadd"], "-": ["sub", "fsub"], "*": ["mul", "fmul"], "/": ["sdiv", "fdiv"], "%": ["srem", "frem"] };
 
 type Value = { ref: string; ty: LycaType };
 type Place = { ptr: string; ty: LycaType };

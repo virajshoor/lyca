@@ -38,9 +38,9 @@ class Parser {
       else {
         this.err(
           "LYC101",
-          `unexpected ${this.describe(this.peek())}; expected 'def' or 'struct'`,
+          `unexpected ${this.describe(this.peek())}; expected 'def', 'struct', or 'extern python'`,
           this.peek().span,
-          "top-level items must be functions or structs",
+          "top-level items must be functions, structs, or 'extern python' declarations",
         );
       }
       this.skipNL();

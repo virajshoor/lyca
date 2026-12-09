@@ -111,17 +111,18 @@ class Typechecker {
     // Reject infinite layouts before emitting LLVM types.
     const visiting = new Set<string>();
     const done = new Set<string>();
-    const visit = (t: LycaType): void => {
-      if (t.kind === "ref") this.err("LYC224", "references cannot be stored in aggregates", this.ast.span);
-      if (t.kind === "array") visit(t.element);
+    const structDecls = new Map(this.ast.decls.flatMap((d) => (d.kind === "struct" ? [[d.name, d] as const] : [])));
+    const visit = (t: LycaType, span: Span): void => {
+      if (t.kind === "ref") this.err("LYC224", "references cannot be stored in aggregates", span);
+      if (t.kind === "array") visit(t.element, span);
       if (t.kind !== "struct" || done.has(t.name)) return;
-      if (visiting.has(t.name)) this.err("LYC228", "recursive value layout requires indirection", this.ast.span);
+      if (visiting.has(t.name)) this.err("LYC228", "recursive value layout requires indirection", span);
       visiting.add(t.name);
-      for (const f of this.structs.get(t.name)!.fields) visit(f.type);
+      for (const f of structDecls.get(t.name)!.fields) visit(this.resolve(f.type), f.span);
       visiting.delete(t.name);
       done.add(t.name);
     };
-    for (const name of this.structs.keys()) visit({ kind: "struct", name });
+    for (const d of structDecls.values()) visit({ kind: "struct", name: d.name }, d.span);
 
     this.fns.set("print", {
       name: "print",
@@ -183,11 +184,17 @@ class Typechecker {
 
   private checkBlock(stmts: Stmt[]) {
     this.scopes.push(new Scope());
-    for (const s of stmts) {
-      this.checkStmt(s);
-      if (alwaysReturns([s])) break;
-    }
+    this.checkStmts(stmts);
     this.popScope();
+  }
+
+  private checkStmts(stmts: Stmt[]) {
+    for (const [i, s] of stmts.entries()) {
+      this.checkStmt(s);
+      if (alwaysReturns([s]) && i + 1 < stmts.length) {
+        this.err("LYC232", "unreachable code", stmts[i + 1]!.span, "remove statements after a 'return'");
+      }
+    }
   }
 
   private checkStmt(stmt: Stmt) {
@@ -260,10 +267,7 @@ class Typechecker {
         this.loopDepth++;
         this.scopes.push(new Scope());
         this.define(stmt.name, { kind: "i32" }, false, stmt.span);
-        for (const b of stmt.body) {
-          this.checkStmt(b);
-          if (alwaysReturns([b])) break;
-        }
+        this.checkStmts(stmt.body);
         this.popScope();
         this.loopDepth--;
         this.restore(before);
@@ -441,8 +445,15 @@ class Typechecker {
     }
     const cmp = ["==", "!=", "<", ">", "<=", ">="];
     const innerExpect = expected && !cmp.includes(op) ? expected : null;
-    const l = this.checkExpr(expr.left, innerExpect);
-    const r = this.checkExpr(expr.right, l);
+    let l: LycaType, r: LycaType;
+    if (!innerExpect && isLiteral(expr.left) && !isLiteral(expr.right)) {
+      // `0 < n` with `n: i64`: let the literal take its type from the other operand.
+      r = this.checkExpr(expr.right, null);
+      l = this.checkExpr(expr.left, r);
+    } else {
+      l = this.checkExpr(expr.left, innerExpect);
+      r = this.checkExpr(expr.right, l);
+    }
     if (!sameType(l, r)) {
       this.err(
         "LYC221",
@@ -489,6 +500,15 @@ class Typechecker {
         } else {
           actual = this.checkExpr(arg, param);
         }
+      } else if (param.kind === "ref" && (arg.kind === "field" || arg.kind === "index") && isPlaceOf(this.peekPlace(arg), param.inner)) {
+        // Implicitly borrowing `p.name` or `a[i]` borrows the owner for this statement; it does not move it.
+        this.checkPlace(arg);
+        const root = this.placeRoot(arg);
+        if (root && root.type.kind !== "ref") {
+          root.borrowCount++;
+          this.stmtBorrows.push(root);
+        }
+        actual = param;
       } else if (param.kind === "ref" && arg.kind !== "borrow") {
         actual = this.checkExpr(arg, param.inner);
         if (sameType(actual, param.inner)) actual = param;
@@ -644,6 +664,23 @@ class Typechecker {
     return this.checkExpr(expr, null);
   }
 
+  // Type of a place without recording state changes or diagnostics; null when it is not a well-typed place.
+  private peekPlace(expr: Expr): LycaType | null {
+    if (expr.kind === "name") return this.lookup(expr.name)?.type ?? null;
+    const base = expr.kind === "field" || expr.kind === "index" ? this.peekPlace(expr.target) : null;
+    const t = base && this.deref(base);
+    if (expr.kind === "field" && t?.kind === "struct") {
+      return this.structs.get(t.name)?.fields.find((f) => f.name === expr.name)?.type ?? null;
+    }
+    if (expr.kind === "index" && t?.kind === "array") return t.element;
+    return null;
+  }
+
+  private placeRoot(expr: Expr): VarInfo | undefined {
+    if (expr.kind === "field" || expr.kind === "index") return this.placeRoot(expr.target);
+    return expr.kind === "name" ? this.lookup(expr.name) : undefined;
+  }
+
   private movePlace(expr: Expr, span: Span): void {
     if (expr.kind === "field" || expr.kind === "index") return this.movePlace(expr.target, span);
     if (expr.kind === "name") {
@@ -699,6 +736,14 @@ class Typechecker {
   private err(code: string, message: string, span: Span, hint?: string): never {
     throw new CompileError(code, message, span, this.filename, this.source, hint);
   }
+}
+
+function isPlaceOf(t: LycaType | null, want: LycaType): boolean {
+  return t !== null && sameType(t, want);
+}
+
+function isLiteral(e: Expr): boolean {
+  return e.kind === "int" || e.kind === "float" || (e.kind === "unary" && e.op === "-" && isLiteral(e.expr));
 }
 
 function alwaysReturns(stmts: Stmt[]): boolean {
